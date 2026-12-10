@@ -3,7 +3,8 @@ import { createPublicClient, http, parseEventLogs } from 'viem';
 import { AgentPanel, HumanPanel, Notice, SafetyRail } from './Panels.jsx';
 import { closed } from './Receipts.jsx';
 import { BackgroundActivity, HowItWorks, Intro, ModeTabs, ShellFooter, ShellHeader } from './Shell.jsx';
-import { bearer, checkSharedTerms, makeApi, retryPending, runAgent, submitBurstProof } from '../../shared/api.mjs';
+import { bearer, checkSharedTerms, makeApi, retryPending, runAgent, submitBurstProof, submitSponsoredPayment } from '../../shared/api.mjs';
+import { FEATURED_SESSION } from '../../shared/featured-session.mjs';
 import { displayTusd, humanAuthorization, parseTusd, qday, TX_PATTERN } from '../../shared/qday.mjs';
 import { burnerWallet, injectedWallet } from '../../shared/wallet.mjs';
 import config from './contract-config.json';
@@ -14,6 +15,8 @@ const WORKSPACE = 'pulse402.workspace.v1';
 const AGENT = 'pulse402.agent.v1';
 const WALLET_REFUND = 'pulse402.refund.v1';
 const START_WITH = '2.00';
+const FEATURED_CONFLICT = new Set(['PROOF_MISMATCH', 'TX_REVERTED', 'WRONG_TOKEN', 'GATEWAY_UNVERIFIED']);
+const NO_SPONSOR_RETRY = new Set(['SPONSOR_UNAVAILABLE', 'SPONSOR_FAILED', 'SPONSOR_UNCERTAIN', 'SPONSOR_UNFUNDED', 'SPONSOR_NOT_SENT', 'SPONSOR_BUSY', 'SPONSOR_LIMIT', 'SPONSOR_BUDGET', 'BUDGET_CAP']);
 
 function load(key) {
   try { return JSON.parse(sessionStorage.getItem(key)); }
@@ -51,6 +54,7 @@ export default function App() {
   const [statusNonce, setStatusNonce] = useState(0);
   const [wallet, setWallet] = useState(null);
   const [walletKind, setWalletKind] = useState(null);
+  const browserWallet = walletKind === 'injected' ? wallet : null;
   const [connecting, setConnecting] = useState(false);
   const connectingGuard = useRef(false);
   const [globalError, setGlobalError] = useState('');
@@ -63,6 +67,8 @@ export default function App() {
   const [localReceipt, setLocalReceipt] = useState(Date.now);
   const [operation, setOperation] = useState('');
   const [humanError, setHumanError] = useState('');
+  const [featuredSource, setFeaturedSource] = useState(null);
+  const featuredAbort = useRef(null);
   const [budgetError, setBudgetError] = useState('');
   const [passCheck, setPassCheck] = useState('');
   const passRequest = useRef(null);
@@ -85,6 +91,7 @@ export default function App() {
   const [agentResult, setAgentResult] = useState(null);
   const [pendingProof, setPendingProof] = useState(() => load(AGENT));
   const agentAbort = useRef(null);
+  const agentUsesWallet = useRef(false);
   const sentProof = useRef(pendingProof);
   const sessionActive = Boolean(session && !closed(session));
 
@@ -146,16 +153,34 @@ export default function App() {
     return () => { abort.abort(); clearTimeout(timer); };
   }, [auth, session?.status, updateSession]);
 
-  useEffect(() => () => { agentAbort.current?.abort(); passRequest.current?.abort(); }, []);
+  useEffect(() => () => { agentAbort.current?.abort(); passRequest.current?.abort(); featuredAbort.current?.abort(); }, []);
+
+  async function seeRealSession() {
+    setFeaturedSource((current) => current ?? 'saved');
+    if (featuredAbort.current) return;
+    const abort = new AbortController();
+    featuredAbort.current = abort;
+    const timeout = setTimeout(() => abort.abort(), 15_000);
+    try {
+      const { data } = await api('/api/sessions/featured', { signal: abort.signal });
+      if (abort.signal.aborted) return;
+      const matches = Object.entries(FEATURED_SESSION).every(([key, value]) => data.session?.[key] === value);
+      if (data.source === 'live') setFeaturedSource(matches ? 'live' : 'conflict');
+      else if (!matches) setFeaturedSource('conflict');
+    } catch (error) {
+      if (!abort.signal.aborted && FEATURED_CONFLICT.has(error.code)) setFeaturedSource('conflict');
+    } finally {
+      clearTimeout(timeout);
+      if (featuredAbort.current === abort) featuredAbort.current = null;
+    }
+  }
 
   async function connectWallet(report = setGlobalError) {
-    if (connectingGuard.current || opGuard.current || agentAbort.current) return;
+    if (connectingGuard.current || opGuard.current || agentUsesWallet.current) return;
     setGlobalError('');
     report('');
     if (!window.ethereum) {
-      report(status?.mode === 'live'
-        ? 'No browser wallet found. Open this gateway in a wallet browser and connect a funded Aevum test wallet.'
-        : 'No browser wallet found. Open a wallet browser or choose Use Demo Burner Wallet in Human mode.');
+      report('No browser wallet found. Open Pulse402 in a wallet browser to connect, or try a guest action.');
       return;
     }
     connectingGuard.current = true;
@@ -166,8 +191,8 @@ export default function App() {
   }
 
   function toggleWallet() {
-    if (opGuard.current || agentAbort.current || connectingGuard.current) return;
-    if (!wallet) return connectWallet();
+    if (opGuard.current || agentUsesWallet.current || connectingGuard.current) return;
+    if (!browserWallet) return connectWallet();
     setWallet(null);
     setWalletKind(null);
     setGlobalError('');
@@ -218,6 +243,8 @@ export default function App() {
       return;
     }
     clearReceipt();
+    featuredAbort.current?.abort();
+    setFeaturedSource(null);
     opGuard.current = true;
     try {
       const openingWallet = wallet ?? chooseBurner();
@@ -357,14 +384,14 @@ export default function App() {
   function onAgentEvent(event) {
     let detail = event.detail;
     if (event.phase === 'payment' && event.stage) detail = walletSteps[event.stage] ?? detail;
-    if (event.phase === 'authorize' && walletKind === 'injected') detail = `${detail}. Review and sign in your wallet.`;
+    if (event.phase === 'authorize' && event.wallet) detail = `${detail}. Review and sign in your wallet.`;
     setEvents((old) => [...old, { ...event, detail, time: clockTime() }]);
   }
 
   function stopAgent() {
     const controller = agentAbort.current;
     if (!controller || controller.signal.aborted) return;
-    onAgentEvent({ phase: 'stopping', title: 'Stopping the agent', detail: 'Close any wallet prompt. A submitted payment can’t be reversed.' });
+    onAgentEvent({ phase: 'stopping', title: 'Stopping the agent', detail: agentUsesWallet.current ? 'Close any wallet prompt. A submitted payment can’t be reversed.' : 'A payment already sent to Aevum can’t be reversed.' });
     controller.abort();
   }
   function rememberProof(proof) {
@@ -373,7 +400,7 @@ export default function App() {
     save(AGENT, proof);
   }
   async function runBurst(recovery = false) {
-    if (agentAbort.current || (recovery && !sentProof.current) || (!recovery && (connectingGuard.current || offline || !status || status.mode === 'unavailable'))) return;
+    if (agentAbort.current || (recovery && !sentProof.current) || (!recovery && (opGuard.current || connectingGuard.current || offline || !status || status.mode === 'unavailable'))) return;
     setAgentError('');
     setAgentBudgetError('');
     setGlobalError('');
@@ -381,62 +408,70 @@ export default function App() {
     if (!recovery) {
       try { maxBudget = parseTusd(agentBudget); }
       catch (error) { setAgentBudgetError(error.message); document.getElementById('agent-budget')?.focus(); return; }
-      if (status.mode === 'live' && walletKind !== 'injected') {
-        setAgentError('Connect a funded Aevum test wallet before running a live burst.');
-        return;
-      }
     }
     const controller = new AbortController();
     agentAbort.current = controller;
+    agentUsesWallet.current = !recovery && Boolean(browserWallet);
     setAgentBusy(true);
     setAgentResult(null);
     if (!recovery) setEvents([]);
     try {
       if (recovery) {
-        const proof = sentProof.current;
+        let proof = sentProof.current;
+        if (proof.sponsored && !proof.txHash) {
+          proof = await submitSponsoredPayment({ api, request: proof, checkOnly: true, onEvent: onAgentEvent, signal: controller.signal });
+          rememberProof(proof);
+        }
         const result = await submitBurstProof({ api, proof, onEvent: onAgentEvent, signal: controller.signal });
         if ((result.payment.txHash ?? null) !== (proof.txHash ?? null) || result.payment.maxBudget !== proof.maxBudget || result.mode !== (proof.txHash ? 'live' : 'dry-run')) {
           throw new Error('The compute receipt does not match the saved payment proof.');
         }
         rememberProof(null);
-        setAgentResult(result);
+        setAgentResult({ ...result, sponsored: proof.sponsored });
       } else {
-        const signer = wallet ?? chooseBurner();
-        const result = await runAgent({ api, status, wallet: signer, maxBudget, config, onEvent: onAgentEvent,
+        const sponsored = status.mode === 'live' && !browserWallet;
+        const signer = sponsored ? null : wallet ?? (burner.current ??= burnerWallet());
+        const result = await runAgent({ api, status, wallet: signer, sponsored, maxBudget, config, onEvent: onAgentEvent,
           onProof: rememberProof, signal: controller.signal });
         setAgentResult(result);
       }
     } catch (error) {
       const wasStopped = controller.signal.aborted;
       const starting = sentProof.current;
-      if (error.status === 410 || error.code === 'PROOF_REPLAY' || error.code === 'TX_REVERTED' || error.code === 'TX_FAILED' || wasStopped && !starting?.txHash) rememberProof(null);
+      if (error.status === 410 || ['PROOF_REPLAY', 'TX_REVERTED', 'TX_FAILED'].includes(error.code) ||
+          NO_SPONSOR_RETRY.has(error.code) || (wasStopped && !starting?.txHash && !starting?.sponsored)) rememberProof(null);
       const message = error.code === 'PROOF_REPLAY'
-        ? 'The gateway already used this proof. It can’t return the output again. Check any payment in the explorer before retrying.'
+        ? 'The gateway already used this proof. Check any payment in the explorer before running another burst.'
+        : wasStopped && starting?.sponsored ? 'Stopped waiting. You can check this guest payment without sending a second one.'
         : wasStopped && starting?.txHash ? 'Stopped after payment was submitted. You can still retry the proof.' : showError(error);
       setAgentError(message);
       onAgentEvent({ phase: 'error', title: wasStopped ? 'Agent stopped' : 'Burst did not return output', detail: message, hash: starting?.txHash });
     } finally {
       agentAbort.current = null;
+      agentUsesWallet.current = false;
       setAgentBusy(false);
     }
   }
 
   const reportedBudget = mode === 'human' ? (sessionActive ? session.depositAmount : pendingOpen?.quote.depositAmount ?? unitsOrNull(budget)) : pendingProof?.maxBudget ?? unitsOrNull(agentBudget);
   const statusNote = offline ? 'The gateway didn’t respond. Check the connection and try again.'
-    : status?.mode === 'dry-run' ? 'Try both modes with a demo wallet. No testnet tokens move.'
-    : status?.mode === 'live' ? 'Live payments need a wallet with tUSD8 and tQDAY for network fees.'
+    : status?.mode === 'dry-run' ? 'Dry-run payments move no tokens. The past session receipt is on Aevum.'
+    : status?.mode === 'live' && mode === 'agent' && !browserWallet ? (status.sponsorship?.available
+      ? 'The guest wallet pays for one burst and its network fees.' : 'Guest payments are unavailable. You can still pay with your own wallet.')
+    : status?.mode === 'live' ? 'Live payments need tUSD8 and tQDAY for network fees.'
     : status?.mode === 'unavailable' ? 'The gateway isn’t accepting live payments. You can still recover a submitted deposit or proof.'
     : 'Checking the gateway before accepting payments…';
   const visibleStatus = offline ? null : status;
   const canStopHuman = session?.status === 'active' && !operation && refund?.state !== 'pending';
   const canStopAgent = agentBusy && !agentAbort.current?.signal.aborted;
-  const walletBusy = Boolean(operation || agentBusy);
+  const walletBusy = Boolean(operation || agentUsesWallet.current);
+  const offerBurner = mode === 'human' && visibleStatus?.mode === 'dry-run' && !wallet && !sessionActive && !pendingOpen && (!auth || closed(session)) && refund?.state !== 'pending';
   function showMode(next) {
     setMode(next);
     document.getElementById(`tab-${next}`)?.focus();
   }
   return <>
-    <ShellHeader wallet={wallet} pending={connecting} blocked={walletBusy} onWallet={toggleWallet} live={visibleStatus?.mode === 'live'} />
+    <ShellHeader wallet={browserWallet} pending={connecting} blocked={walletBusy} onWallet={toggleWallet} live={visibleStatus?.mode === 'live'} />
     {globalError && <div className="wrap shell-feedback"><Notice tone="error">{globalError}</Notice></div>}
     <main id="top" tabIndex={-1}>
       <Intro />
@@ -445,25 +480,26 @@ export default function App() {
         <ModeTabs mode={mode} setMode={setMode} status={status} offline={offline} sessionActive={session?.status === 'active'} />
         <div className="mode-note"><p>{statusNote}</p>{(offline || status?.mode === 'unavailable') && <button className="text-link" type="button" onClick={() => {
           setStatus(null); setOffline(false); setStatusNonce((old) => old + 1);
-        }}>Retry connection</button>}</div>
+        }}>Retry connection</button>}
+          {offerBurner && <button className="text-link muted-link" type="button" disabled={connecting || walletBusy} onClick={() => {
+            setGlobalError(''); setHumanError('');
+            try { chooseBurner(); document.getElementById('start-session')?.focus(); }
+            catch (error) { setHumanError(showError(error)); }
+          }}>Use Demo Burner Wallet</button>}
+        </div>
         {mode === 'agent' && sessionActive && <BackgroundActivity mode="human" busy={session.status !== 'active'} canKill={canStopHuman} onShow={() => showMode('human')} onKill={() => stop('kill')} />}
         {mode === 'human' && agentBusy && <BackgroundActivity mode="agent" canKill={canStopAgent} onShow={() => showMode('agent')} onKill={stopAgent} />}
         <div className="dashboard-grid">
           <div className="work-area">
             <HumanPanel hidden={mode !== 'human'} session={session} localReceipt={localReceipt} budget={budget} setBudget={(value) => { setBudget(value); setBudgetError(''); }}
               speed={speed} setSpeed={setSpeed} status={visibleStatus} offline={offline} wallet={wallet} walletKind={walletKind} connecting={connecting}
-              walletBusy={agentBusy} budgetUnits={pendingOpen?.quote.depositAmount ?? unitsOrNull(budget)} activate={activate} connectWallet={() => connectWallet(setHumanError)}
-              useBurner={() => {
-                setGlobalError(''); setHumanError('');
-                try { chooseBurner(); document.getElementById('start-session')?.focus(); }
-                catch (error) { setHumanError(showError(error)); }
-              }}
+              walletBusy={agentUsesWallet.current} budgetUnits={pendingOpen?.quote.depositAmount ?? unitsOrNull(budget)} activate={activate} connectWallet={() => connectWallet(setHumanError)}
+              featuredSource={featuredSource} seeRealSession={seeRealSession}
               stop={stop} recover={recover} directRefund={refundFromWallet} pendingOpen={pendingOpen} savedSessionId={auth?.id} refund={refund} operation={operation} budgetError={budgetError}
               error={humanError || pollError} passCheck={passCheck} onCheckPass={checkPass} onClear={clearReceipt} onForget={canForget ? clearReceipt : null} />
             <AgentPanel hidden={mode !== 'agent'} status={visibleStatus} offline={offline} busy={agentBusy} budget={agentBudget} budgetError={agentBudgetError}
-              setBudget={(value) => { setAgentBudget(value); setAgentBudgetError(''); }} run={() => runBurst()} retry={() => runBurst(true)} needsWallet={status?.mode === 'live' && walletKind !== 'injected'}
-              connecting={connecting} walletBusy={Boolean(operation)} connectWallet={() => connectWallet(setAgentError)} pendingProof={pendingProof} events={events} error={agentError} result={agentResult}
-              canKill={canStopAgent} kill={stopAgent} />
+              setBudget={(value) => { setAgentBudget(value); setAgentBudgetError(''); }} run={() => runBurst()} retry={() => runBurst(true)} ownWallet={Boolean(browserWallet)}
+              connecting={connecting} walletBusy={Boolean(operation)} connectWallet={() => connectWallet(setAgentError)} pendingProof={pendingProof} events={events} error={agentError} result={agentResult} />
           </div>
           <SafetyRail status={visibleStatus} mode={mode} session={session} budget={reportedBudget} canKill={mode === 'human' ? canStopHuman : canStopAgent} kill={mode === 'human' ? () => stop('kill') : stopAgent} />
         </div>

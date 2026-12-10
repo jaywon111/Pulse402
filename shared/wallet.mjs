@@ -176,13 +176,13 @@ function walletMethods({ account, rpc, wallet, ensureQday, injected = false }) {
   });
 }
 
-export function burnerWallet(key) {
+export function burnerWallet(key, { rpcUrl } = {}) {
   const normalized = keyOf(key);
   if (key != null && String(key).trim() && !normalized) throw new Error('The burner key must be a valid 32-byte private key.');
   let account;
   try { account = privateKeyToAccount(normalized ?? generatePrivateKey()); }
   catch { throw new Error('Could not initialize a valid burner key.'); }
-  const transport = http(undefined, { timeout: 10_000, retryCount: 1 });
+  const transport = http(rpcUrl, { timeout: 10_000, retryCount: 1 });
   const rpc = createPublicClient({ chain: qday, transport, cacheTime: 0 });
   const wallet = createWalletClient({ chain: qday, account, transport });
   return walletMethods({

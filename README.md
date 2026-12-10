@@ -16,8 +16,8 @@ Open **http://localhost:5173**. With the blank `.env`, auto mode selects **Dry r
 
 ### Try both modes
 
-1. **Human:** In Dry run, select **Use Demo Burner Wallet** or click **Start session** to create one automatically. Leave the `2.00 tUSD8` spending cap and the gateway’s `0.10 tUSD8/min` rate, then try `1s = 1m` for faster metering. **Test pass** checks the simulated Wi-Fi pass. **End & Settle** charges for metered time and returns the rest. **Kill switch** revokes access and requests a full refund for an open session.
-2. **Agent:** Open **Agent mode** and click **Run AI Agent Burst (HTTP 402)**. The default 15-second burst costs `0.025 tUSD8`. Inspect the raw `402` headers, signed payment, and `200 OK` compute receipt. Live receipts link to the actual transaction; dry-run receipts never have a transaction hash.
+1. **Human:** Select **See a real session** to see a past Aevum settlement without connecting a wallet. The saved receipt shows 03:00 metered, a `0.50 tUSD8` deposit, `0.30 tUSD8` charged, and `0.20 tUSD8` refunded. The UI displays it immediately and then asks `GET /api/sessions/featured` to check it onchain. Both the [deposit](https://explorer-test.qday.info/tx/0x7f56857789224e591af3dc0c02a99923fbc8717f847f66911ea7a799cf0ac1cf) and [settlement](https://explorer-test.qday.info/tx/0xb0963ec7f3f7409b85886290be70736f08698b3c0148baa53c9290d5951842be) are public. To open your own session, connect a wallet or select **Use Demo Burner Wallet** in the dry-run notice. **End & Settle** bills metered time; **Kill switch** stops access and requests a full refund.
+2. **Agent:** Click **Run AI Agent Burst**. The default 15-second burst costs `0.025 tUSD8`. With a funded server guest wallet, no browser wallet is needed for a live payment. Connect a wallet to pay yourself. The inspector shows the actual `402` headers, then the payment and `200 OK` compute result. Live receipts link to the payment transaction; dry-run receipts have no transaction hash.
 
 ### Deploy to QDay Aevum Testnet
 
@@ -30,7 +30,8 @@ Open **http://localhost:5173**. With the blank `.env`, auto mode selects **Dry r
    ```
 
    Deployment compiles the contract, checks chain ID and gas, deploys `PulseMeter`, then registers and verifies `Abuja-Edge-Node-01`. It replaces `server/contract-config.json` and `web/src/contract-config.json` with the address, ABI, and gateway ID. Restart both processes after deployment; rebuild if serving `web/dist`.
-3. Connect a **separate** browser test wallet with `tQDAY` for gas and `tUSD8` for payment. The wallet can add or switch to Aevum on the first live transaction. To use a funded burner with the CLI, set `DEMO_PRIVATE_KEY` to an expendable signing account in `.env`. The web demo generates its own temporary wallet in browser memory for dry runs. It never reads keys from `.env`.
+3. To let visitors run live guest bursts, set `DEMO_PRIVATE_KEY` on the **Express server** to a separate, expendable wallet funded with `tQDAY` and `tUSD8`. Don’t reuse the operator or payee wallet. Restart Express. The sponsor pays only the verified quote (at most `0.10 tUSD8` per burst) and reserves at most 30 payment attempts per UTC day by default (`DEMO_DAILY_BURSTS`). The quota is stored alongside sessions; run one backend process and keep its store on a persistent volume. No keys are sent to the browser.
+4. To pay yourself, connect a browser test wallet with `tQDAY` for gas and `tUSD8` for payment. It can add or switch to Aevum during the first live transaction. In dry-run mode, the web demo generates a temporary signer in browser memory and moves no funds.
 
    If you previously served a build or dev preview that exposed a funded browser demo key, treat that key as public. Rotate it and remove old published assets; use the original account in an injected wallet if you need to recover its existing testnet escrow.
 
@@ -52,7 +53,7 @@ curl -i http://127.0.0.1:4020/api/edge-compute
 npm run agent -- 0.10
 ```
 
-The first command returns `402` with `x-402-price`, `x-402-token`, `x-402-recipient`, and `x-402-session-cap`, plus a challenge ID and JSON quote. Header prices are decimal tUSD8; JSON amount fields use integer base units encoded as strings. The CLI signs the exact quote and cap, attaches a live receipt hash when applicable, and sends base64url JSON in `x-402-proof` on the retry. The endpoint checks the signature, expiry, and replay protection before returning compute. In live mode it checks the onchain event against the pinned network, meter, payer, gateway, recipient, and amounts. If the RPC is slow, retry the same proof—not a new payment.
+The first command returns `402` with `x-402-price`, `x-402-token`, `x-402-recipient`, and `x-402-session-cap`, plus a challenge ID and JSON quote. Header prices are decimal tUSD8; JSON amounts use integer base units as strings. The CLI signs the quoted terms; the browser guest route sends only the quote ID and cap to `POST /api/edge-compute/sponsor`. Both flows retry the GET with base64url JSON in `x-402-proof`. Live compute is gated on the signature, expiry, and matching onchain `BurstPaid` event. Check the same guest payment or retry the existing proof if the connection drops; neither sends a second payment.
 
 ## Deploy the console on Vercel
 

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, BadgeCheck, Bot, Check, ChevronRight, CircleAlert,
-  Clock3, Copy, FlaskConical, KeyRound, LoaderCircle, LockKeyhole, Play, Server, ShieldCheck, Square, Terminal, Wallet, Wifi, Zap,
+  Clock3, Copy, KeyRound, LoaderCircle, LockKeyhole, Play, Server, ShieldCheck, Square, Terminal, Wallet, Wifi, Zap,
 } from 'lucide-react';
 import { costForSeconds, displayTusd, EXPLORER, secondsAtCap } from '../../shared/qday.mjs';
-import { closed, external, meteredTime, money, Receipt, ReceiptLink, SessionReceipt, shortHex } from './Receipts.jsx';
+import { closed, external, FeaturedSessionReceipt, meteredTime, money, Receipt, ReceiptLink, SessionReceipt, shortHex } from './Receipts.jsx';
 import { MeterGraphic } from './Trace.jsx';
 
 export function Notice({ children, tone = 'pending' }) {
@@ -115,7 +115,7 @@ function ReplacementDeposit({ busy, recover }) {
 }
 
 export function HumanPanel({ hidden, session, localReceipt, budget, setBudget, speed, setSpeed, status, offline, wallet, walletKind, connecting, walletBusy, budgetUnits,
-  activate, useBurner, connectWallet, stop, recover, directRefund, savedSessionId, pendingOpen, refund, operation, error, budgetError, passCheck, onCheckPass, onClear, onForget }) {
+  activate, connectWallet, featuredSource, seeRealSession, stop, recover, directRefund, savedSessionId, pendingOpen, refund, operation, error, budgetError, passCheck, onCheckPass, onClear, onForget }) {
   const tracked = Boolean(session && !closed(session));
   const active = session?.status === 'active';
   const connectionState = offline || status?.mode === 'unavailable' ? 'offline' : status ? 'ready' : 'checking';
@@ -128,8 +128,10 @@ export function HumanPanel({ hidden, session, localReceipt, budget, setBudget, s
   const displayRate = appliedRate == null ? '—' : displayTusd(appliedRate);
   const displayBudget = terms?.depositAmount ? displayTusd(terms.depositAmount) : budget;
   const displaySpeed = terms?.speed ?? speed;
-  const needsWallet = live && walletKind !== 'injected';
-  const startDisabled = connectionState !== 'ready' || locked || connecting || walletBusy;
+  const needsWallet = !wallet || (live && walletKind !== 'injected');
+  const guest = needsWallet && !locked;
+  const showFeatured = Boolean(featuredSource && !locked);
+  const startDisabled = locked || connecting || walletBusy || (!needsWallet && connectionState !== 'ready');
   const failure = error || session?.settlementError;
   const waiting = operation || (restoring ? 'Restoring your saved session…' : tracked && !active ? (
     session.status === 'refunding' ? 'Pass revoked. Waiting for the refund to confirm.' : 'Meter stopped. Waiting for settlement to confirm.'
@@ -162,12 +164,15 @@ export function HumanPanel({ hidden, session, localReceipt, budget, setBudget, s
               : pendingOpen && !refundPending ? <button className="button button-primary" type="button" onClick={() => recover()} disabled={Boolean(operation)}><ArrowDownToLine size={17} aria-hidden="true" />Recover session</button>
               : <button id="start-session" className="button button-primary" type="submit" disabled={startDisabled}>{needsWallet ? <Wallet size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}{needsWallet ? connecting ? 'Connecting…' : 'Connect wallet' : 'Start session'}<ArrowRight className="button-tail" size={16} aria-hidden="true" /></button>}
           </div>
-          {wallet ? <div className="wallet-inline"><Wallet size={17} aria-hidden="true" /><div><span>{walletKind === 'demo' ? 'Demo burner wallet' : 'Connected wallet'}</span><code title={wallet.address}>{shortHex(wallet.address)}</code></div><CopyButton value={wallet.address} label="Copy wallet address" /></div>
-            : status?.mode === 'dry-run' && !tracked && !pendingOpen && <button className="button button-secondary burner-button" type="button" onClick={useBurner} disabled={locked || connecting || walletBusy}><FlaskConical size={17} aria-hidden="true" />Use Demo Burner Wallet</button>}
+          {guest && <button className="text-link muted-link" type="button" onClick={seeRealSession} aria-controls="session-readout">See a real session<ChevronRight size={15} aria-hidden="true" /></button>}
+          {wallet && !needsWallet && <div className="wallet-inline"><Wallet size={17} aria-hidden="true" /><div><span>{walletKind === 'demo' ? 'Demo burner wallet' : 'Connected wallet'}</span><code title={wallet.address}>{shortHex(wallet.address)}</code></div><CopyButton value={wallet.address} label="Copy wallet address" /></div>}
         </div>
         {(waiting || failure) && <div className="panel-feedback"><Notice tone={failure ? 'error' : 'pending'}>{failure || waiting}</Notice></div>}
       </div>
-      <LiveMeter session={session} budgetUnits={budgetUnits} localReceipt={localReceipt} />
+      <div id="session-readout" className="session-readout">
+        <span className="sr-only" role="status">{showFeatured ? (featuredSource === 'conflict' ? 'The saved session could not be verified.' : 'Past workspace session receipt shown.') : ''}</span>
+        {showFeatured ? <FeaturedSessionReceipt source={featuredSource} /> : <LiveMeter session={session} budgetUnits={budgetUnits} localReceipt={localReceipt} />}
+      </div>
     </form>
     {restoring && onForget && <div className="panel-feedback"><button className="text-link muted-link" type="button" onClick={onForget}>Forget saved session</button></div>}
     <EdgePass session={session} onCheck={onCheckPass} check={passCheck} busy={Boolean(operation)} />
@@ -180,30 +185,34 @@ export function HumanPanel({ hidden, session, localReceipt, budget, setBudget, s
 }
 
 const progress = [
-  { label: 'Get a quote', detail: '402 Payment Required' },
-  { label: 'Check & pay', detail: 'Verify the host and cap' },
+  { label: 'Request a price', detail: '402 Payment Required' },
+  { label: 'Authorize & pay', detail: 'Check the gateway and cap' },
   { label: 'Retry with proof', detail: '200 OK + output' },
 ];
 
-export function AgentPanel({ hidden, status, offline, busy, budget, budgetError, setBudget, run, retry, needsWallet, connecting, walletBusy, connectWallet, pendingProof, events, error, result, canKill, kill }) {
+export function AgentPanel({ hidden, status, offline, busy, budget, budgetError, setBudget, run, retry, ownWallet, connecting, walletBusy, connectWallet, pendingProof, events, error, result }) {
   const completed = result ? 3 : events.some((e) => e.phase === 'retry') || pendingProof?.txHash ? 2 : events.some((e) => e.phase === 'challenge') ? 1 : 0;
   const connectionState = offline || status?.mode === 'unavailable' ? 'offline' : status ? 'ready' : 'checking';
   const startDisabled = busy || (!pendingProof && (connectionState !== 'ready' || connecting || walletBusy));
   const last = events.at(-1);
   const duration = result?.payment.secondsUsed ?? status?.policy.agentSeconds;
+  const runLabel = busy ? 'Running agent…' : pendingProof ? (pendingProof.txHash || !pendingProof.sponsored ? 'Retry payment proof' : 'Check guest payment') : 'Run AI Agent Burst';
   return <div id="mode-agent" role="tabpanel" aria-labelledby="tab-agent" hidden={hidden} className="panel agent-panel app-frame">
-    <PanelHeading icon={Bot} title="Pay-per-request compute" subtitle="The server quotes one job. The agent checks the price and verified host, pays onchain in live mode, then retries for the result.">
+    <PanelHeading icon={Bot} title="Pay-per-request compute" subtitle="The agent asks for a price, checks who gets paid and how much, then shows the result after payment.">
       <StateBadge state={busy ? 'pending' : result ? 'complete' : error ? 'error' : connectionState} />
     </PanelHeading>
     <div className="agent-config">
-      <form className="agent-form" onSubmit={(event) => { event.preventDefault(); if (startDisabled) return; if (pendingProof) retry(); else if (needsWallet) connectWallet(); else run(); }} noValidate>
+      <form className="agent-form" onSubmit={(event) => { event.preventDefault(); if (startDisabled) return; if (pendingProof) retry(); else run(); }} noValidate>
         <Field id="agent-budget" label="Agent spending cap" value={budget} onChange={setBudget} suffix="tUSD8" disabled={busy || Boolean(pendingProof)} error={budgetError} help="The most the agent can pay for one request." />
         <div className="agent-actions">
           <button className="button button-primary agent-run" type="submit" disabled={startDisabled}>
-            {busy ? <LoaderCircle className="spinner" size={17} aria-hidden="true" /> : needsWallet && !pendingProof ? <Wallet size={17} aria-hidden="true" /> : <Zap size={17} aria-hidden="true" />}
-            {busy ? 'Running agent…' : pendingProof ? 'Retry payment proof' : needsWallet ? connecting ? 'Connecting…' : 'Connect wallet' : 'Run AI Agent Burst (HTTP 402)'}<ArrowRight className="button-tail" size={16} aria-hidden="true" />
+            {busy ? <LoaderCircle className="spinner" size={17} aria-hidden="true" /> : <Zap size={17} aria-hidden="true" />}
+            {runLabel}<ArrowRight className="button-tail" size={16} aria-hidden="true" />
           </button>
-          {busy && <KillButton className="mobile-kill" onClick={kill} disabled={!canKill} />}
+          <div className="agent-payment-choice">
+            {!ownWallet ? <button className="text-link muted-link" type="button" onClick={connectWallet} disabled={connecting || walletBusy}>or connect wallet to pay yourself</button>
+              : <span className="help">New bursts use your wallet.</span>}
+          </div>
         </div>
       </form>
       <div className="agent-route"><code><span>GET</span> /api/edge-compute</code>{status?.policy && <span>One burst: <b className="mono">{money(status.policy.agentPrice)}</b> · {status.policy.agentSeconds}s metered</span>}</div>
@@ -212,7 +221,8 @@ export function AgentPanel({ hidden, status, offline, busy, budget, budgetError,
     <ol className="agent-steps" aria-label="Payment steps">{progress.map((step, i) => <li className={i < completed ? 'step-done' : busy && i === completed ? 'step-running' : ''} key={step.label} aria-current={busy && i === completed ? 'step' : undefined}>
       <span className="step-index" aria-hidden="true">{i < completed ? <Check size={15} /> : i + 1}</span><div><strong>{step.label}</strong><span>{step.detail}</span></div>
     </li>)}</ol>
-    {result && <Receipt title="Compute receipt" mode={result.mode} hash={result.payment.txHash} facts={[
+    {result && <Receipt title="Compute receipt" mode={result.mode} hash={result.payment.txHash}
+      detail={result.sponsored ? 'The guest wallet paid for this burst.' : undefined} facts={[
       [result.mode === 'dry-run' ? 'Simulated charge' : 'Charged', money(result.payment.charged)], ['Spending cap', money(result.payment.maxBudget)],
       ...(duration == null ? [] : [['Metered time', `${duration}s`]]),
     ]} />}

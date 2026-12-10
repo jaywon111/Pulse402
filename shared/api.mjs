@@ -55,7 +55,19 @@ export async function submitBurstProof({ api, proof, onEvent = () => {}, signal 
   return data;
 }
 
-export async function runAgent({ api, status, wallet, maxBudget, config, onEvent = () => {}, onProof = () => {}, signal }) {
+export async function submitSponsoredPayment({ api, request, checkOnly = false, onEvent = () => {}, signal }) {
+  const { quoteId, maxBudget } = request;
+  onEvent({ phase: 'payment', title: checkOnly ? 'Checking the guest payment' : 'Sending payment on Aevum', detail: checkOnly ? 'Looking up this burst. No new payment will be sent.' : 'The guest wallet pays the quoted price and network fees.' });
+  const { data: { proof } } = await retryPending(() => api('/api/edge-compute/sponsor', { body: { quoteId, maxBudget, checkOnly }, signal }), { signal });
+  if (proof?.quoteId !== quoteId || proof.maxBudget !== maxBudget || !TX_PATTERN.test(proof.txHash ?? '') ||
+      !/^0x[0-9a-f]{40}$/i.test(proof.payer ?? '') || !/^0x[0-9a-f]{130}$/i.test(proof.signature ?? '')) {
+    throw new Error('The guest wallet returned proof for a different burst.');
+  }
+  onEvent({ phase: 'payment', title: 'Payment submitted on Aevum', detail: 'The gateway will check the transaction before returning the result.', hash: proof.txHash });
+  return { ...proof, sponsored: true };
+}
+
+export async function runAgent({ api, status, wallet, sponsored = false, maxBudget, config, onEvent = () => {}, onProof = () => {}, signal }) {
   const budget = BigInt(maxBudget);
   if (!budget) throw new Error('Enter a positive agent budget.');
   onEvent({ phase: 'request', title: 'Calling the edge gateway', detail: 'GET /api/edge-compute · no payment yet' });
@@ -76,25 +88,36 @@ export async function runAgent({ api, status, wallet, maxBudget, config, onEvent
   }
   if (budget < price || budget > cap) throw new Error(`The quote costs ${displayTusd(price)} tUSD8. Your cap must cover it and stay below or at ${displayTusd(cap)} tUSD8.`);
   if (signal?.aborted) throw signal.reason;
-  onEvent({ phase: 'authorize', title: 'Authorizing within cap', detail: `${displayTusd(price)} tUSD8 quoted · ${displayTusd(budget)} tUSD8 max` });
-  const signature = await wallet.signMessage(agentAuthorization(quote, wallet.address, budget));
-  const proof = { quoteId: quote.id, payer: wallet.address, maxBudget: String(budget), signature };
-  if (signal?.aborted) throw signal.reason;
-  if (quote.mode === 'live') {
-    const txHash = await wallet.payBurst(quote, budget, config, ({ stage, hash }) => {
-      if (stage === 'submitted') onProof({ ...proof, txHash: hash });
-      onEvent({ phase: 'payment', title: stage === 'submitted' ? 'Payment submitted on Aevum' : 'Preparing onchain payment', detail: hash ?? stage, hash, stage });
-    }, signal);
-    proof.txHash = txHash;
+  if (sponsored && (quote.mode !== 'live' || !status.sponsorship?.available)) {
+    throw Object.assign(new Error('Guest payments are not available. Connect a wallet to pay yourself.'), { code: 'SPONSOR_UNAVAILABLE' });
+  }
+  onEvent({ phase: 'authorize', title: 'Price and spending cap checked', detail: `${displayTusd(price)} tUSD8 quoted · ${displayTusd(budget)} tUSD8 max`, wallet: !sponsored && quote.mode === 'live' });
+  let proof;
+  if (sponsored) {
+    const request = { quoteId: quote.id, maxBudget: String(budget), sponsored: true };
+    onProof(request);
+    proof = await submitSponsoredPayment({ api, request, onEvent, signal });
   } else {
-    onEvent({ phase: 'payment', title: 'Dry-run authorization signed', detail: 'The signature is real. No tokens moved.' });
+    const signature = await wallet.signMessage(agentAuthorization(quote, wallet.address, budget));
+    proof = { quoteId: quote.id, payer: wallet.address, maxBudget: String(budget), signature };
+    if (signal?.aborted) throw signal.reason;
+    if (quote.mode === 'live') {
+      const txHash = await wallet.payBurst(quote, budget, config, ({ stage, hash }) => {
+        if (stage === 'submitted') onProof({ ...proof, txHash: hash });
+        onEvent({ phase: 'payment', title: stage === 'submitted' ? 'Payment submitted on Aevum' : 'Preparing onchain payment', detail: hash ?? stage, hash, stage });
+      }, signal);
+      proof.txHash = txHash;
+    } else {
+      onEvent({ phase: 'payment', title: 'Dry-run authorization signed', detail: 'The signature is real. No tokens moved.' });
+    }
   }
   onProof(proof);
   if (signal?.aborted) throw signal.reason;
   const result = await submitBurstProof({ api, proof, onEvent, signal });
-  if (result.mode !== quote.mode || result.payment.charged !== quote.price || result.payment.txHash !== (proof.txHash ?? null)) {
+  if (result.mode !== quote.mode || result.payment.charged !== quote.price || result.payment.maxBudget !== proof.maxBudget ||
+      !same(result.payment.payer, proof.payer) || !same(result.payment.recipient, quote.recipient) || result.payment.txHash !== (proof.txHash ?? null)) {
     throw new Error('The compute receipt does not match the authorized payment.');
   }
   onProof(null);
-  return result;
+  return { ...result, sponsored };
 }

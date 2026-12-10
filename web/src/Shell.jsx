@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUpRight, Bot, CircleAlert, FlaskConical, Radio, Square, Wallet, Wifi } from 'lucide-react';
 import { DEFAULT_GATEWAY, EXPLORER, FAUCET, qday } from '../../shared/qday.mjs';
-import { external, shortHex } from './Receipts.jsx';
+import { external } from './Receipts.jsx';
 import { EdgeTrace } from './Trace.jsx';
 
 function Brand({ small = false }) {
@@ -12,6 +12,7 @@ function Brand({ small = false }) {
 }
 
 export function ShellHeader({ wallet, pending, blocked, onWallet, live }) {
+  const walletLabel = wallet ? `${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}` : 'Connect wallet';
   return <header className="topbar">
     <div className="wrap topbar-inner">
       <a className="skip-link" href="#gateway">Skip to gateway</a>
@@ -20,8 +21,8 @@ export function ShellHeader({ wallet, pending, blocked, onWallet, live }) {
         <a className={`network-chip${live ? ' network-live' : ''}`} href={EXPLORER} {...external} aria-label="QDay Aevum Testnet explorer" title={live ? 'Connected to QDay Aevum Testnet' : 'Target network: QDay Aevum Testnet'}>
           <span className="status-dot" aria-hidden="true" /><span className="network-full">{qday.name}</span><span className="network-short">Aevum</span><ArrowUpRight size={15} aria-hidden="true" />
         </a>
-        <button className="button button-secondary wallet-button" type="button" disabled={pending || blocked} onClick={onWallet} title={blocked ? 'Available when the current action finishes' : wallet ? `Disconnect ${wallet.address}` : undefined} aria-label={wallet ? `Disconnect wallet ${shortHex(wallet.address)}` : undefined}>
-          <Wallet size={16} aria-hidden="true" /><span className={wallet ? 'mono' : undefined}>{pending ? 'Connecting…' : wallet ? shortHex(wallet.address) : 'Connect wallet'}</span>
+        <button className="button button-secondary wallet-button" type="button" disabled={pending || blocked} onClick={onWallet} title={wallet ? `Disconnect ${wallet.address}` : undefined} aria-label={wallet ? `Disconnect wallet ${wallet.address}` : undefined}>
+          <Wallet size={16} aria-hidden="true" /><span className={wallet ? 'mono' : undefined}>{pending ? 'Connecting…' : walletLabel}</span>
         </button>
       </div>
     </div>

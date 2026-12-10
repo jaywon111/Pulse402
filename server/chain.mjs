@@ -6,6 +6,8 @@ import { privateKeyToAccount } from 'viem/accounts';
 import {
   costForSeconds, DECIMALS, DEFAULT_GATEWAY, keyOf, MAX_UNITS, qday, SPEEDS, TOKEN, TOKEN_ABI, TX_PATTERN,
 } from '../shared/qday.mjs';
+import { FEATURED_SESSION } from '../shared/featured-session.mjs';
+import { burnerWallet } from '../shared/wallet.mjs';
 
 // The wire ABI is fixed independently of the current deployment. Recovery of previously
 // issued quotes/sessions must work even when the local deployment config is missing.
@@ -213,7 +215,7 @@ export async function createChain({ env = process.env, config } = {}) {
       if (!configuredMeter || !validWord(config.gatewayId) || !Array.isArray(config.abi) || !config.abi.length || (config.deploymentBlock != null && deploymentBlock === null)) {
         throw issue(503, 'NO_DEPLOYMENT', 'No valid Aevum meter and gateway deployment is configured.');
       }
-      if (!operator) throw issue(503, 'NO_OPERATOR', 'Set a valid server-only DEPLOYER_PRIVATE_KEY (or OPERATOR_PRIVATE_KEY) for the meter operator.');
+      if (!operator) throw issue(503, 'NO_OPERATOR', 'The gateway operator wallet is not configured.');
       await requireAevum();
       const [tokenDecimals, actualOperator, verifiedGateway, balance, gasPrice] = await Promise.all([
         decimals(), read(configuredMeter, 'operator'), getGateway(configuredMeter, config.gatewayId.toLowerCase()),
@@ -243,8 +245,64 @@ export async function createChain({ env = process.env, config } = {}) {
     return task;
   }
 
+  let sponsor = null;
+  const demoKey = keyOf(env.DEMO_PRIVATE_KEY);
+  if (mode === 'live' && demoKey) {
+    try {
+      const wallet = burnerWallet(demoKey, { rpcUrl: env.QDAY_RPC_URL });
+      // Keep the public spending wallet separate from privileged and payee accounts.
+      if (!same(wallet.address, operator.address) && !same(wallet.address, gateway.recipient)) {
+        sponsor = {
+          address: wallet.address,
+          signMessage: wallet.signMessage,
+          async pay(quote, budget, onProgress, signal) {
+            await onchain(async () => {
+              await requireAevum();
+              const [tokens, gas] = await Promise.all([
+                rpc.readContract({ address: TOKEN, abi: TOKEN_ABI, functionName: 'balanceOf', args: [wallet.address] }),
+                rpc.getBalance({ address: wallet.address, blockTag: 'pending' }),
+              ]);
+              if (tokens < BigInt(quote.price) || gas === 0n) {
+                throw issue(503, 'SPONSOR_UNFUNDED', 'The guest wallet needs more test tokens or network fees. You can still connect your own wallet.');
+              }
+            });
+            return wallet.payBurst(quote, budget, config, onProgress, signal);
+          },
+        };
+      }
+    } catch { /* A malformed key must not affect wallet-paid bursts. */ }
+  }
+
   return {
-    mode, reason, gateway, meter,
+    mode, reason, gateway, meter, sponsor,
+    verifyFeaturedSession() {
+      return onchain(async () => {
+        const snapshot = FEATURED_SESSION;
+        const target = address(snapshot.meter);
+        await requireAevum();
+        const [open, close, session, registry, actualOperator] = await Promise.all([
+          paymentReceipt(snapshot.openTx, target, snapshot.payer), paymentReceipt(snapshot.settleTx, target),
+          getSession(target, snapshot.sessionId), getGateway(target, snapshot.gatewayId), read(target, 'operator'), requireToken(target),
+        ]);
+        const opened = oneEvent(open.receipt, target, 'SessionOpened');
+        const settled = oneEvent(close.receipt, target, 'SessionSettled');
+        const deposit = BigInt(snapshot.depositAmount);
+        const rate = BigInt(snapshot.ratePerMinute);
+        assertSession(session, { ...snapshot, deposit, rate });
+        if (registry.name !== snapshot.gatewayName || !same(registry.recipient, snapshot.recipient) ||
+          ![actualOperator, snapshot.payer].some((sender) => same(close.receipt.from, sender)) ||
+          close.receipt.blockNumber < open.receipt.blockNumber || session.status !== 2 ||
+          !same(opened.sessionId, snapshot.sessionId) || !same(opened.payer, snapshot.payer) || !same(opened.gatewayId, snapshot.gatewayId) ||
+          opened.depositAmount !== deposit || opened.ratePerMinute !== rate || opened.openedAt !== open.timestamp ||
+          opened.openedAt !== session.openedAt || opened.speed !== session.speed ||
+          !same(settled.sessionId, snapshot.sessionId) || !same(settled.payer, snapshot.payer) || !same(settled.recipient, snapshot.recipient) ||
+          settled.secondsUsed !== BigInt(snapshot.secondsUsed) || settled.charged !== BigInt(snapshot.charged) || settled.refunded !== BigInt(snapshot.refunded) ||
+          settled.secondsUsed !== session.secondsUsed || settled.charged !== session.charged || settled.refunded !== session.refunded ||
+          settled.charged !== costForSeconds(settled.secondsUsed, rate, deposit) || settled.charged + settled.refunded !== deposit) {
+          throw mismatch('The Aevum receipts do not match this saved session.');
+        }
+      });
+    },
     verifyOpen(quote, txHash) {
       return onchain(async () => {
         const terms = { ...quoteTerms(quote, quote?.payer), deposit: unsigned(quote?.depositAmount, 'Quoted deposit') };
