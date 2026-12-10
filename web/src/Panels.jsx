@@ -169,7 +169,7 @@ export function HumanPanel({ hidden, session, localReceipt, budget, setBudget, s
         </div>
         {(waiting || failure) && <div className="panel-feedback"><Notice tone={failure ? 'error' : 'pending'}>{failure || waiting}</Notice></div>}
       </div>
-      <div id="session-readout" className="session-readout">
+      <div id="session-readout" className="session-readout" data-featured={featuredSource ?? ""} data-locked={String(locked)}>
         <span className="sr-only" role="status">{showFeatured ? (featuredSource === 'conflict' ? 'The saved session could not be verified.' : 'Past workspace session receipt shown.') : ''}</span>
         {showFeatured ? <FeaturedSessionReceipt source={featuredSource} /> : <LiveMeter session={session} budgetUnits={budgetUnits} localReceipt={localReceipt} />}
       </div>

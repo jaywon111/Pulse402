@@ -96,12 +96,14 @@ scene('walkthrough', {
   await seeRealBtn.waitFor({ state: 'visible', timeout: 4000 });
   await click(seeRealBtn);
   await receipt.waitFor({ state: 'visible', timeout: 5000 });
+  await receipt.getByText('Past workspace session', { exact: false }).first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
   for (const fact of ['03:00', '0.50 tUSD8', '0.30 tUSD8', '0.20 tUSD8']) {
     await receipt.getByText(fact, { exact: false }).first().waitFor({ state: 'visible', timeout: 4000 }).catch(() => {});
     const ok = await receipt.getByText(fact, { exact: false }).first().isVisible().catch(() => false);
     if (!ok) {
       const text = (await receipt.innerText().catch(() => '')).trim();
-      throw new Error(`The archived receipt is missing ${fact}. Readout text: ${text}`);
+      const meta = `featured=${await receipt.getAttribute('data-featured')} locked=${await receipt.getAttribute('data-locked')}`;
+      throw new Error(`The archived receipt is missing ${fact} (${meta}). Readout text: ${text}`);
     }
   }
   requireProof(await settlement.isVisible().catch(() => false) &&
