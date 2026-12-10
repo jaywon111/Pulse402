@@ -1,0 +1,173 @@
+name: Pulse402 studio walkthrough
+
+on:
+  workflow_dispatch:
+    inputs:
+      grep:
+        description: Scene to record (one live sponsored testnet burst)
+        type: choice
+        options: [walkthrough]
+        default: walkthrough
+        required: true
+
+permissions:
+  contents: read
+
+# Never stop a run in the middle of its onchain payment to start a newer one.
+concurrency:
+  group: pulse402-live-studio
+  cancel-in-progress: false
+
+jobs:
+  film:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEMO_FPS: '60'
+      DEMO_VIDEO_SCALE: '1'
+      DEMO_STILL_SCALE: '2'
+      DEMO_WORKERS: '1'
+      DEMO_VOICE: '0'
+      DEMO_TRACE_FRAMES: '1'
+      DEMO_WEBM: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Check the app and scene syntax
+        run: |
+          npm ci
+          npm run check
+          for file in demo.config.ts scenes/*.ts; do node --check "$file"; done
+      - name: Verify Aevum receipts and live guest availability (read only)
+        run: node scenes/preflight.ts demo-out
+      # Public MIT upstream of the installed skill, pinned to the same 1.62.1
+      # Playwright runtime. The local-only Chromium config patch is not needed here.
+      - name: Get the pinned video-demo engine
+        uses: actions/checkout@v4
+        with:
+          repository: nilbuild/video-demo
+          ref: 767bfb818880c9f38bb02873d3d67141a3e62250
+          path: video-demo
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /engine/
+            /scripts/
+            /package.json
+            /package-lock.json
+            /LICENSE
+      - name: Install Ubuntu capture dependencies
+        run: |
+          npm ci --prefix "$PWD/video-demo" --ignore-scripts
+          "$PWD/video-demo/node_modules/.bin/playwright" install --with-deps chromium
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - name: Bridge the PRoot workspace to the Ubuntu studio
+        run: |
+          sed -i '/executablePath:/d' "$PWD/video-demo/engine/playwright.demo.ts"
+          studio="$PWD/workspace/pulse402"
+          mkdir -p "$studio/node_modules" "$HOME/.video-demo" "$PWD/demo-out"
+          cp -R demo.config.ts scenes package.json "$studio/"
+          shopt -s globstar nullglob
+          for file in "$studio"/**/*.json "$studio"/**/*.ts; do
+            sed -i "s|/root/.agents/skills/video-demo|$PWD/video-demo|g" "$file"
+          done
+          ln -s "$PWD/video-demo" "$studio/node_modules/video-demo"
+          ln -s "$PWD/video-demo/node_modules/@playwright" "$studio/node_modules/@playwright"
+          ln -s "$PWD/node_modules/viem" "$studio/node_modules/viem"
+          ln -s "$PWD/video-demo" "$PWD/video-demo/node_modules/video-demo"
+          ln -s "$PWD/demo-out" "$studio/demo-out"
+          ln -s "$studio" "$HOME/.video-demo/pulse402"
+          ./video-demo/scripts/doctor.sh
+      - name: Capture the 8-beat walkthrough
+        env:
+          SCENE_GREP: ${{ inputs.grep }}
+        run: |
+          [[ "$SCENE_GREP" == walkthrough ]]
+          ./video-demo/scripts/demo --project "$HOME/.video-demo/pulse402" --grep "$SCENE_GREP"
+      - name: Validate and master the launch cut
+        run: |
+          master=demo-out/dark/walkthrough.mp4
+          final=demo-out/walkthrough.mp4
+          test -s demo-out/walkthrough-proof.json
+          test -s "$master"
+          duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$master")"
+          ratio="$(node --input-type=module -e '
+            const time = Number(process.argv[1]);
+            if (!(time >= 42 && time <= 53.5)) throw Error(`Unexpected capture length: ${time}s. Review the timing, not a fabricated receipt.`);
+            console.log(time > 48 ? (45 / time).toFixed(8) : 1);
+          ' "$duration")"
+          if [[ "$ratio" == 1 ]]; then
+            cp "$master" "$final"
+          else
+            # Modest editorial retime only; it preserves all verified states and the raw capture.
+            ffmpeg -v error -y -i "$master" -vf "setpts=$ratio*PTS,fps=60" \
+              -an -c:v libx264 -preset fast -crf 17 -pix_fmt yuv420p -movflags +faststart "$final"
+            echo 'The launch cut was retimed for pacing; the unedited capture is under `dark/`.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          ffprobe -v error -select_streams v:0 -show_entries stream=width,height,avg_frame_rate:format=duration -of json "$final" |
+            node --input-type=module -e '
+              import { readFileSync } from "node:fs";
+              const { streams: [v], format } = JSON.parse(readFileSync(0, "utf8"));
+              const seconds = Number(format.duration);
+              if (v?.width !== 1920 || v?.height !== 1080 || v?.avg_frame_rate !== "60/1" || !(seconds >= 42 && seconds <= 48)) {
+                throw Error(`Expected 1920×1080 at 60fps and 42–48s; received ${JSON.stringify({ v, seconds })}`);
+              }
+              console.log(`Launch cut: ${seconds.toFixed(2)}s, 1920×1080 at 60fps.`);
+            ' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Mix the optional instrumental bed (non-blocking)
+        continue-on-error: true
+        env:
+          BGM_PATH: ${{ github.workspace }}/assets/bgm.mp3
+        run: |
+          if ! ffprobe -v error "$BGM_PATH" >/dev/null 2>&1 ||
+             [[ -z "$(ffprobe -v error -select_streams a:0 -show_entries stream=index -of csv=p=0 "$BGM_PATH")" ]]; then
+            echo 'No playable music bed; keeping the silent master.'
+            exit 0
+          fi
+          final=demo-out/walkthrough.mp4
+          fadeout="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$final" | awk '{printf "%.3f", $1-3.5}')"
+          mixed=demo-out/walkthrough.mixed.mp4
+          if ffmpeg -v error -y -i "$final" -stream_loop -1 -i "$BGM_PATH" \
+              -filter_complex "[1:a]volume=0.14,afade=t=in:st=0:d=1.5,afade=t=out:st=$fadeout:d=3.5[bed]" \
+              -map 0:v:0 -map '[bed]' -c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart "$mixed"; then
+            mv "$mixed" "$final"
+          else
+            rm -f "$mixed"
+            echo '::warning::Audio mix unavailable; keeping the silent master.'
+          fi
+      - name: Report capture motion and frame gaps
+        if: ${{ !cancelled() && hashFiles('demo-out/manifest.json') != '' }}
+        run: node video-demo/scripts/gaps.mjs demo-out | tee demo-out/frame-audit.txt
+      - name: Export one frame per second for the contact sheet
+        if: ${{ !cancelled() }}
+        run: |
+          clip=demo-out/walkthrough.mp4
+          if [[ ! -s "$clip" ]]; then clip=demo-out/dark/walkthrough.mp4; fi
+          if [[ ! -s "$clip" ]]; then exit 0; fi
+          mkdir -p demo-out/contact-sheet
+          ffmpeg -v error -y -i "$clip" -vf "fps=1,scale=640:-1" demo-out/contact-sheet/sheet_%02d.png
+          {
+            echo '### Picture review'
+            echo '- Open `walkthrough.mp4`, `walkthrough-proof.json`, and `contact-sheet/sheet_*.png` in the artifact.'
+            echo '- Score 0–10 each: clarity, motion, pacing, zero clipping, and verified state changes. Target 45/50 before publishing.'
+            echo '- Match the historical Wi-Fi settlement and the different live agent payment to the two Aevum links in the proof file.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload film, contact sheet, and public proof
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse402-studio-${{ github.run_id }}-${{ github.run_attempt }}
+          path: demo-out/**
+          if-no-files-found: warn
+          retention-days: 14
