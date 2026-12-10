@@ -92,7 +92,9 @@ scene('walkthrough', {
   await showApproval(page, false);
   await click(connected);
   await connect.waitFor({ state: 'visible', timeout: 3500 });
-  await click(human.getByRole('button', { name: 'See a real session', exact: true }));
+  const seeRealBtn = human.getByRole('button', { name: 'See a real session', exact: true });
+  await seeRealBtn.waitFor({ state: 'visible', timeout: 4000 });
+  await click(seeRealBtn);
   await receipt.waitFor({ state: 'visible', timeout: 5000 });
   for (const fact of ['03:00', '0.50 tUSD8', '0.30 tUSD8', '0.20 tUSD8']) {
     await receipt.getByText(fact, { exact: false }).first().waitFor({ state: 'visible', timeout: 4000 }).catch(() => {});
