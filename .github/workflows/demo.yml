@@ -67,11 +67,31 @@ jobs:
       - name: Install Ubuntu capture dependencies
         run: |
           npm ci --prefix "$PWD/video-demo" --ignore-scripts
-          "$PWD/video-demo/node_modules/.bin/playwright" install --with-deps chromium
+          sudo apt-get update -qq
+
+          # Playwright 1.62.1 uses the same Chromium runtime deps on Ubuntu 24.04
+          # and 26.04. Install them separately so optional fonts cannot block APT.
+          packages=(
+            libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64
+            libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64
+            libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1
+            libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+            xvfb libfontconfig1 libfreetype6 fonts-liberation fonts-noto-color-emoji
+          )
+          for font in fonts-freefont-ttf fonts-unifont xfonts-cyrillic xfonts-scalable \
+                      fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf; do
+            if LC_ALL=C apt-cache policy "$font" |
+                awk '$1 == "Candidate:" && NF > 1 && $2 != "(none)" { found = 1 } END { exit !found }'; then
+              packages+=("$font")
+            else
+              echo "::warning::Skipping optional capture font $font (no APT candidate)."
+            fi
+          done
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends ffmpeg
+            packages+=(ffmpeg)
           fi
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          "$PWD/video-demo/node_modules/.bin/playwright" install chromium
       - name: Bridge the PRoot workspace to the Ubuntu studio
         run: |
           sed -i '/executablePath:/d' "$PWD/video-demo/engine/playwright.demo.ts"
