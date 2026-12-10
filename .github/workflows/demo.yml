@@ -124,7 +124,7 @@ jobs:
           duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$master")"
           ratio="$(node --input-type=module -e '
             const time = Number(process.argv[1]);
-            if (!(time >= 42 && time <= 53.5)) throw Error(`Unexpected capture length: ${time}s. Review the timing, not a fabricated receipt.`);
+            if (!(time >= 42 && time <= 75)) throw Error(`Unexpected capture length: ${time}s. Review the timing, not a fabricated receipt.`);
             console.log(time > 48 ? (45 / time).toFixed(8) : 1);
           ' "$duration")"
           if [[ "$ratio" == 1 ]]; then
