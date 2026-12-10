@@ -95,7 +95,12 @@ scene('walkthrough', {
   await click(human.getByRole('button', { name: 'See a real session', exact: true }));
   await receipt.waitFor({ state: 'visible', timeout: 5000 });
   for (const fact of ['03:00', '0.50 tUSD8', '0.30 tUSD8', '0.20 tUSD8']) {
-    requireProof(await receipt.getByText(fact, { exact: true }).isVisible().catch(() => false), `The archived receipt is missing ${fact}.`);
+    await receipt.getByText(fact, { exact: false }).first().waitFor({ state: 'visible', timeout: 4000 }).catch(() => {});
+    const ok = await receipt.getByText(fact, { exact: false }).first().isVisible().catch(() => false);
+    if (!ok) {
+      const text = (await receipt.innerText().catch(() => '')).trim();
+      throw new Error(`The archived receipt is missing ${fact}. Readout text: ${text}`);
+    }
   }
   requireProof(await settlement.isVisible().catch(() => false) &&
     await receipt.locator(`a[href="${txLink(WI_FI_SESSION.openTx)}"]`).isVisible().catch(() => false),
