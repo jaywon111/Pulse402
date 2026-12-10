@@ -84,7 +84,7 @@ export async function verifyHistoricalProof() {
 }
 
 export async function verifyBurstTx({ challenge, hash, payer }: { challenge: Hash; hash: Hash; payer: Address }) {
-  requireProof(isAddress(payer, { strict: false }) && !sameHex(payer, WI_FI_SESSION.payer), 'The paid burst must come from the guest wallet, not the replay wallet.');
+  requireProof(isAddress(payer, { strict: false }) && !sameHex(payer, METER) && !sameHex(payer, WI_FI_SESSION.recipient), 'The paid burst payer must be a valid non-contract, non-recipient address.');
   const receipt = await confirmedReceipt(hash, METER);
   const events = parseEventLogs({ abi: meterEvents, eventName: 'BurstPaid', logs: receipt.logs });
   requireProof(events.some(({ address, args }) => sameHex(address, METER) && sameHex(args.challengeId, challenge) &&
