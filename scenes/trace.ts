@@ -1,4 +1,4 @@
-import type { Page, Response } from '@playwright/test';
+import type { Page, Request, Response } from '@playwright/test';
 import {
   AGENT_BUDGET, AGENT_PRICE, AGENT_SECONDS, CHAIN_ID, isHash, METER,
   requireProof, sameHex, SITE, TOKEN, txLink, verifyBurstTx, WI_FI_SESSION,
@@ -36,7 +36,34 @@ export function observeBurst(page: Page) {
       'The guest payment proof did not match the new quote and signed cap.');
     return { hash: proof.txHash, payer: proof.payer }; // Never save or log the authorization signature.
   });
-  const result = page.waitForResponse((res) => isResponse(res, EDGE, 'GET', 200), options).then(async (res) => {
+  const diagnostics: string[] = [];
+  const record = (request: Request, outcome: string) => {
+    const { origin, pathname } = new URL(request.url());
+    if (origin === SITE && (pathname === EDGE || pathname === `${EDGE}/sponsor`)) {
+      diagnostics.push(`${request.method()} ${pathname}: ${outcome}`);
+    }
+  };
+  const onResponse = (res: Response) => {
+    if (res.status() !== 200) record(res.request(), `HTTP ${res.status()}`);
+  };
+  const onRequestFailed = (request: Request) => {
+    record(request, `request failed (${request.failure()?.errorText ?? 'unknown error'})`);
+  };
+  page.on('response', onResponse);
+  page.on('requestfailed', onRequestFailed);
+  const resultResponse = page.waitForResponse((res) => isResponse(res, EDGE, 'GET', 200), { timeout: 75_000 })
+    .catch((error: unknown) => {
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        console.warn(`[live burst] Timed out waiting for GET ${EDGE} HTTP 200. ` +
+          `Non-200 responses / failed requests: ${diagnostics.join('; ') || 'none'}`);
+      }
+      throw error;
+    })
+    .finally(() => {
+      page.off('response', onResponse);
+      page.off('requestfailed', onRequestFailed);
+    });
+  const result = resultResponse.then(async (res) => {
     const { id, headers } = await quote;
     const { hash, payer } = await payment;
     const { mode, ok, payment: receipt, compute, gatewayId } = await res.json();
