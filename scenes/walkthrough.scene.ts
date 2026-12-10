@@ -93,10 +93,11 @@ scene('walkthrough', {
   await click(connected);
   await connect.waitFor({ state: 'visible', timeout: 3500 });
   const seeRealBtn = human.getByRole('button', { name: 'See a real session', exact: true });
-  await seeRealBtn.waitFor({ state: 'visible', timeout: 4000 });
-  await click(seeRealBtn);
-  await receipt.waitFor({ state: 'visible', timeout: 5000 });
-  await receipt.getByText('Past workspace session', { exact: false }).first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
+  await align(seeRealBtn, 540);
+  // Move the filmed cursor, then let the locator wait for the repositioned button to receive the click.
+  await actor.to(seeRealBtn);
+  await seeRealBtn.click({ timeout: 4000 });
+  await receipt.getByText('Past workspace session', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
   for (const fact of ['03:00', '0.50 tUSD8', '0.30 tUSD8', '0.20 tUSD8']) {
     await receipt.getByText(fact, { exact: false }).first().waitFor({ state: 'visible', timeout: 4000 }).catch(() => {});
     const ok = await receipt.getByText(fact, { exact: false }).first().isVisible().catch(() => false);
