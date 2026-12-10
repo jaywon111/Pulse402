@@ -45,7 +45,7 @@ scene('walkthrough', {
   const agent = page.locator('#mode-agent');
   const cap = human.locator('#human-budget');
   const rate = human.locator('#human-rate');
-  const receipt = human.getByRole('region', { name: 'Past workspace session' });
+  const receipt = human.locator('#session-readout');
   const settlement = receipt.locator(`a[href="${txLink(WI_FI_SESSION.settleTx)}"]`);
 
   // 01 / 0.0–1.2 — mark only. The slate was installed before navigation/recording.
