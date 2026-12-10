@@ -17,7 +17,7 @@ export default defineDemo({
         await page.getByRole('banner').getByRole('button', { name: 'Connect wallet', exact: true }).waitFor({ state: 'visible' });
         await page.getByText('Live on Aevum', { exact: true }).waitFor({ state: 'visible' });
         await page.getByText(WI_FI_SESSION.gateway, { exact: true }).first().waitFor({ state: 'visible' });
-        await page.locator('#pulse402-film').waitFor({ state: 'attached' });
+        await page.locator('#pulse402-film .mark').evaluate((mark: HTMLImageElement) => mark.decode());
         await page.evaluate(() => document.fonts.ready.then(() => undefined));
       },
     },

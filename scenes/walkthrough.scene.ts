@@ -84,6 +84,8 @@ scene('walkthrough', {
   requireProof(await cap.inputValue() === '0.50', 'The 0.50 tUSD8 cap was not entered.');
   await showApproval(page, true);
   const approval = page.getByRole('button', { name: 'Approve 0.50 tUSD8', exact: true });
+  // The approval lives in a fixed editorial layer. Pull the app back behind it.
+  await actor.focus(approval, { scale: 1, point: false, ms: 760 });
   await click(approval);
   await page.getByRole('link', { name: /Approval confirmed on Aevum/ }).waitFor({ state: 'visible', timeout: 3000 });
   await actor.beat(1200);
@@ -107,7 +109,7 @@ scene('walkthrough', {
   cut('Agent turn + live HTTP 402');
   await badge(page, 5, '01 · Request', 'One compute request', 'The guest wallet pays. No browser wallet needed.');
   await wide();
-  await align(agentMode, 280, 125);
+  await align(agentMode, 430, 140);
   await click(agentMode);
   const run = agent.getByRole('button', { name: 'Run AI Agent Burst', exact: true });
   requireProof(await agent.getByRole('button', { name: /connect wallet to pay yourself/i }).isVisible().catch(() => false) &&

@@ -16,3 +16,6 @@ shots/
 !.env.example
 node_modules
 dist
+/demo-out/
+/video-demo/
+/workspace/pulse402/

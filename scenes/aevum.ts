@@ -94,9 +94,13 @@ export async function verifyBurstTx({ challenge, hash, payer }: { challenge: Has
 }
 
 export async function preflightSite() {
-  const get = async (path: string) => fetch(`${SITE}${path}`, {
-    cache: 'no-store', redirect: 'error', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(16000),
-  });
+  const get = async (path: string) => {
+    const url = new URL(path, SITE);
+    url.searchParams.set('studio', `walkthrough-${Date.now()}`);
+    return fetch(url, {
+      cache: 'no-store', redirect: 'error', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(16000),
+    });
+  };
   const statusResponse = await get('/api/status');
   requireProof(statusResponse.ok, `The deployed /api/status returned HTTP ${statusResponse.status}.`);
   const status = await statusResponse.json();

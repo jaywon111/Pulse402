@@ -24,7 +24,8 @@ const style = `
     letter-spacing: .115em; text-transform: uppercase; }
   .eyebrow { display: inline-flex; align-items: center; gap: 12px; color: #ffd3bf; border: 1px solid #6d4c43;
     padding: 10px 16px; border-radius: 999px; background: #201b21; }
-  .eyebrow::before { content: ''; width: 7px; height: 7px; border-radius: 100%; background: var(--accent); }
+  .eyebrow::before { content: ''; width: 7px; height: 7px; border-radius: 100%; background: var(--accent);
+    animation: beacon 1300ms ease-out infinite; }
   .testnet { color: #a2ebcd; }
   .wordmark { display: flex; gap: 20px; align-items: center; font-size: 74px; font-weight: 790; letter-spacing: -.05em; }
   .wordmark img { width: 66px; height: 66px; }
@@ -116,7 +117,9 @@ export async function installTitles(page: Page) {
         }
       });
       // Keep titles fixed while the studio transforms document.body for camera moves.
-      document.documentElement.append(host);
+      const cursorRule = document.createElement('style');
+      cursorRule.textContent = 'html:has(> #pulse402-film:not([data-frame="stage"])) > #demo-overlay { visibility: hidden; }';
+      document.documentElement.append(cursorRule, host);
     }, { once: true });
   }, { origin: SITE, css: style, markup: titles, payer: WI_FI_SESSION.payer, token: TOKEN, data: APPROVAL_DATA, expectedHash: WI_FI_SESSION.approvalTx });
 }
