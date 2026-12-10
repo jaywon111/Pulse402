@@ -1,0 +1,11 @@
+{
+  "surface": "Gateway console",
+  "colors": {
+    "canvas": "#0a101a", "shell": "#0c131e", "panel": "#111a28", "input": "#0b1421",
+    "line": "#263448", "text": "#f1f5fa", "muted": "#a3b1c6", "action": "#fb9765",
+    "success": "#75ddba", "danger": "#ff9ca3"
+  },
+  "typography": { "primary": "Manrope Variable", "data": "ui-monospace" },
+  "radii": { "panel": 14, "control": 8 },
+  "source": "web/src/styles.css"
+}
