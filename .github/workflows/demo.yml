@@ -145,6 +145,11 @@ jobs:
               }
               console.log(`Launch cut: ${seconds.toFixed(2)}s, 1920×1080 at 60fps.`);
             ' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Mix beat-synced SFX cues
+        run: |
+          node scripts/mix-walkthrough-sfx.mjs demo-out/walkthrough.mp4 demo-out/walkthrough-proof.json demo-out/walkthrough.sfx.mp4
+          mv demo-out/walkthrough.sfx.mp4 demo-out/walkthrough.mp4
+
       - name: Mix the optional instrumental bed (non-blocking)
         continue-on-error: true
         env:
