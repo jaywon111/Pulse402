@@ -66,7 +66,7 @@ if (existsSync(bgmPath)) {
   const bgmIdx = inputs.length / 2;
   inputs.push('-stream_loop', '-1', '-i', bgmPath);
   filters.push(`[${bgmIdx}:a]volume=0.12[bgm]`);
-  filters.push(`${mixInputs.join('')}amix=inputs=${mixInputs.length},volume=${Math.max(1, mixInputs.length * 0.65)}[sfx]`);
+  filters.push(`${mixInputs.join('')}amix=inputs=${mixInputs.length},volume=${Math.max(1, 18)}[sfx]`);
   filters.push('[sfx][bgm]amix=inputs=2[aout]');
   mapAudio = '[aout]';
 } else if (mixInputs.length > 0) {
@@ -84,7 +84,7 @@ execFileSync('ffmpeg', [
   '-map', '0:v:0',
   '-map', mapAudio,
   '-c:v', 'copy',
-  '-c:a', 'aac', '-b:a', '192k',
+  '-af', 'alimiter=limit=0.89', '-c:a', 'aac', '-b:a', '192k',
   '-shortest',
   '-movflags', '+faststart',
   videoOut,
