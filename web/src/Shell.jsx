@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUpRight, Bot, CircleAlert, FlaskConical, Radio, Square,
 import { DEFAULT_GATEWAY, EXPLORER, FAUCET, qday } from '../../shared/qday.mjs';
 import { external } from './Receipts.jsx';
 import { EdgeTrace } from './Trace.jsx';
+import { playSfx } from './lib/sfx.js';
 
 function Brand({ small = false }) {
   const size = small ? 26 : 36;
@@ -21,7 +22,7 @@ export function ShellHeader({ wallet, pending, blocked, onWallet, live }) {
         <a className={`network-chip${live ? ' network-live' : ''}`} href={EXPLORER} {...external} aria-label="QDay Aevum Testnet explorer" title={live ? 'Connected to QDay Aevum Testnet' : 'Target network: QDay Aevum Testnet'}>
           <span className="status-dot" aria-hidden="true" /><span className="network-full">{qday.name}</span><span className="network-short">Aevum</span><ArrowUpRight size={15} aria-hidden="true" />
         </a>
-        <button className="button button-secondary wallet-button" type="button" disabled={pending || blocked} onClick={onWallet} title={wallet ? `Disconnect ${wallet.address}` : undefined} aria-label={wallet ? `Disconnect wallet ${wallet.address}` : undefined}>
+        <button className="button button-secondary wallet-button" type="button" disabled={pending || blocked} onClick={() => { playSfx("click"); onWallet(); }} title={wallet ? `Disconnect ${wallet.address}` : undefined} aria-label={wallet ? `Disconnect wallet ${wallet.address}` : undefined}>
           <Wallet size={16} aria-hidden="true" /><span className={wallet ? 'mono' : undefined}>{pending ? 'Connecting…' : walletLabel}</span>
         </button>
       </div>
@@ -67,7 +68,7 @@ export function ModeTabs({ mode, setMode, status, offline, sessionActive }) {
       setMode(next);
       document.getElementById(`tab-${next}`)?.focus();
     }}>
-      {modes.map(({ id, label: name, subtitle, icon: TabIcon }) => <button key={id} id={`tab-${id}`} type="button" role="tab" aria-selected={mode === id} aria-controls={`mode-${id}`} tabIndex={mode === id ? 0 : -1} onClick={() => setMode(id)}>
+      {modes.map(({ id, label: name, subtitle, icon: TabIcon }) => <button key={id} id={`tab-${id}`} type="button" role="tab" aria-selected={mode === id} aria-controls={`mode-${id}`} tabIndex={mode === id ? 0 : -1} onClick={() => { playSfx("swosh"); setMode(id); }}>
         <TabIcon size={19} aria-hidden="true" /><span><strong>{name}</strong><small>{id === 'human' && sessionActive ? 'Session active' : subtitle}</small></span>
       </button>)}
     </div>

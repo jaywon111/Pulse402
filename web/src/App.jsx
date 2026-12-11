@@ -8,6 +8,7 @@ import { FEATURED_SESSION } from '../../shared/featured-session.mjs';
 import { displayTusd, humanAuthorization, parseTusd, qday, TX_PATTERN } from '../../shared/qday.mjs';
 import { burnerWallet, injectedWallet } from '../../shared/wallet.mjs';
 import config from './contract-config.json';
+import { playSfx } from './lib/sfx.js';
 
 const api = makeApi(__PULSE_API_URL__);
 const chain = createPublicClient({ chain: qday, transport: http(undefined, { timeout: 8500, retryCount: 1 }) });
@@ -433,7 +434,7 @@ export default function App() {
         const signer = sponsored ? null : wallet ?? (burner.current ??= burnerWallet());
         const result = await runAgent({ api, status, wallet: signer, sponsored, maxBudget, config, onEvent: onAgentEvent,
           onProof: rememberProof, signal: controller.signal });
-        setAgentResult(result);
+        playSfx("chime"); setAgentResult(result);
       }
     } catch (error) {
       const wasStopped = controller.signal.aborted;

@@ -135,7 +135,7 @@ code, pre, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums;
 .background-activity { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 14px; padding: 8px 12px; color: #d9e5f3; background: var(--deeper); border: 1px solid var(--line); border-radius: var(--control-radius); font-size: .86rem; }
 .background-activity p, .background-activity > div { display: flex; align-items: center; gap: 10px; }
 .background-activity .status-dot { color: var(--action); }
-.dashboard-grid { display: grid; grid-template-columns: minmax(0, 2.36fr) minmax(286px, 1fr); gap: 20px; align-items: start; }
+.dashboard-grid { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(320px, 1fr); gap: 20px; align-items: start; }
 .work-area, .safety-rail { min-width: 0; }
 .safety-rail { display: grid; gap: 16px; }
 .panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--panel-radius); }
@@ -329,7 +329,7 @@ code, pre, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums;
   :root { --gutter: 30px; }
   .intro h1 { font-size: 3.28rem; }
   .intro-inner { gap: 28px; }
-  .dashboard-grid { gap: 16px; grid-template-columns: minmax(0, 2.17fr) minmax(254px, 1fr); }
+  .dashboard-grid { gap: 16px; grid-template-columns: minmax(0, 1.7fr) minmax(290px, 1fr); }
   .meter-time { font-size: 2.6rem; }
   .panel-heading, .session-settings, .meter, .session-actions, .edge-pass, .receipt, .recovery-row, .agent-config, .agent-steps, .inspector-title, .inspector-empty, .event-log, .compute-output { padding-inline: 18px; }
   .panel-feedback { margin-inline: 18px; }
